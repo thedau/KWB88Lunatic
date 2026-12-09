@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react'
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import type { DraftSnapshot, DraftState, Hero, MatchScore, Matchup, MatchupHistoryEntry, Phase, Role, RoundSummary, Side, Turn } from './draft'
 import { PRE_BANS_PER_SIDE } from './draft'
 import { canPostBanHero, getHeroCooldowns, isProtectedPick, pickAvailabilityRound, pickCooldownRounds, summarizeRound } from './draftRules'
@@ -73,6 +73,11 @@ function App() {
   const [role, setRole] = useState<Role>('All')
   const [element, setElement] = useState('All')
   const [query, setQuery] = useState('')
+  const [availableOnly, setAvailableOnly] = useState(false)
+  const [mobileView, setMobileView] = useState<'pool' | 'teams'>('pool')
+  const [rosterStatus, setRosterStatus] = useState<'loading' | 'ready' | 'fallback'>('loading')
+  const [rosterAttempt, setRosterAttempt] = useState(0)
+  const searchInput = useRef<HTMLInputElement>(null)
   const [heroes, setHeroes] = useState<Hero[]>(starterHeroes)
   const [draft, setDraft] = useState<DraftState>(() => createDraft(PRE_BANS_PER_SIDE))
   const [activeTurn, setActiveTurn] = useState(0)
@@ -120,18 +125,31 @@ function App() {
   const currentMatchup = matchups[currentPairIndex] ?? { blue: '', red: '' }
   const currentScore = matchScores[currentPairIndex] ?? { blue: 0, red: 0 }
   const usedNames = useMemo(() => [...draft.preBan.blue, ...draft.preBan.red, ...draft.picks.blue, ...draft.picks.red, draft.postBan.blue, draft.postBan.red].filter(Boolean).map((hero) => hero!.name), [draft])
-  const unavailableNames = new Set([...usedNames, ...persistentBans, ...lockedHeroes])
+  const unavailableNames = useMemo(() => new Set([...usedNames, ...persistentBans]), [usedNames, persistentBans])
   const filteredHeroes = useMemo(() => heroes
-    .filter((hero) => hero.name.toLowerCase().includes(query.toLowerCase()) && (role === 'All' || hero.role === role) && (element === 'All' || hero.element === element))
-    .sort((a, b) => elementOrder.indexOf(a.element) - elementOrder.indexOf(b.element) || a.name.localeCompare(b.name)), [heroes, query, role, element])
+    .filter((hero) => hero.name.toLowerCase().includes(query.trim().toLowerCase()) && (!availableOnly || isAvailableHero(hero, currentTurn, draft, unavailableNames, gameNumber)) && (role === 'All' || hero.role === role) && (element === 'All' || hero.element === element))
+    .sort((a, b) => elementOrder.indexOf(a.element) - elementOrder.indexOf(b.element) || a.name.localeCompare(b.name)), [heroes, query, role, element, availableOnly, currentTurn, draft, unavailableNames, gameNumber])
 
   useEffect(() => {
-    fetch(`${import.meta.env.BASE_URL}data/CeciliaBot.github.io-master/data/HeroDatabase.json`)
-      .then((response) => response.json())
+    const controller = new AbortController()
+    fetch(`${import.meta.env.BASE_URL}data/CeciliaBot.github.io-master/data/HeroDatabase.json`, { signal: controller.signal })
+      .then((response) => { if (!response.ok) throw new Error('Roster unavailable'); return response.json() })
       .then((database: Record<string, { name: string; id: string; attribute: string; role: string }>) => {
         setHeroes(Object.values(database).map((hero) => ({ name: hero.name, short: hero.name.slice(0, 1), id: hero.id, role: roleNames[hero.role] ?? 'Warrior', element: elementNames[hero.attribute] ?? hero.attribute, tone: hero.attribute === 'wind' ? 'green' : hero.attribute })))
+        setRosterStatus('ready')
       })
-      .catch(() => undefined)
+      .catch(() => { if (!controller.signal.aborted) setRosterStatus('fallback') })
+    return () => controller.abort()
+  }, [rosterAttempt])
+
+  useEffect(() => {
+    const shortcut = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement | null
+      if (target?.isContentEditable || target?.closest('input, textarea, select') || event.ctrlKey || event.metaKey || event.altKey) return
+      if (event.key === '/') { event.preventDefault(); setMobileView('pool'); requestAnimationFrame(() => { searchInput.current?.focus(); searchInput.current?.select() }) }
+    }
+    window.addEventListener('keydown', shortcut)
+    return () => window.removeEventListener('keydown', shortcut)
   }, [])
 
   const resetDraft = () => { setDraft(createDraft(preBanCount)); setActiveTurn(0); setRoundWinner(null); setStartedAt(Date.now()) }
@@ -254,38 +272,73 @@ function App() {
 
   const visibleRoundSummaries = roundWinner ? [...previousRoundSummaries, summarizeRound(draft, currentMatchup, gameNumber)] : previousRoundSummaries
 
+  const pairComplete = currentScore.blue >= 2 || currentScore.red >= 2
+  const tournamentComplete = Boolean(roundWinner && pairComplete && currentPairIndex === 4)
+  const canAdvance = Boolean(roundWinner && (pairComplete || nextFirstPickSide) && !tournamentComplete && gameNumber < 15)
+  const activePlayer = currentTurn ? currentMatchup[currentTurn.side] || (currentTurn.side === 'blue' ? 'Blue Side' : 'Red Side') : ''
+  const phaseName = currentTurn?.phase === 'preban' ? 'Preban' : currentTurn?.phase === 'postban' ? 'Postban' : 'Pick'
+  const availableCount = heroes.filter((hero) => isAvailableHero(hero, currentTurn, draft, unavailableNames, gameNumber)).length
+  const filtersActive = Boolean(query || role !== 'All' || element !== 'All' || availableOnly)
+  const clearFilters = () => { setQuery(''); setRole('All'); setElement('All'); setAvailableOnly(false) }
+
   return (
     <SpectatorContext value={live.spectator}><main className="app-shell">
       <header className="topbar">
-        <div className="brand-lockup"><div className="brand-mark">E7</div><div><strong>ARENA DRAFT</strong><span>Competitive suite</span></div></div>
-        <div className="match-status">LUNATIC <b>•</b> PAIR {currentPairIndex + 1} / BO3 / R{gameNumber}</div>
-        <button type="button" className="icon-button" aria-label="Open settings">•••</button>
+        <a className="brand-lockup" href="#draft" aria-label="KWB Draft"><div className="brand-mark">K</div><div><strong>KWB <span>ARENA</span></strong><small>EPIC SEVEN DRAFT ROOM</small></div></a>
+        <nav aria-label="Điều hướng"><a href="#draft">Bàn draft</a><a href="#history">Lịch sử <span>{visibleRoundSummaries.length}</span></a></nav>
+        <span className="lunatic-badge">LUNATIC</span>
       </header>
       <section className="workspace-head">
-        <div><div className="eyebrow">RTA MATCH ROOM / PAIR {currentPairIndex + 1} OF 5 / ROUND {gameNumber} OF 15</div><h1>KWB <span>Draft</span></h1><p>Five player pairs, each playing a best-of-three.</p></div>
-        <span className="lunatic-badge">LUNATIC</span>
+        <div><div className="eyebrow">THE DRAFT IS YOURS</div><h1>Mỗi lựa chọn.<br className="mobile-break" /> Một <span>chiến thuật.</span></h1><p>5 cặp đấu · Best of three · Một hành trình Lunatic.</p></div>
+        <div className="tournament-progress" aria-label="Tiến trình giải"><span>TIẾN TRÌNH GIẢI <b>ROUND {gameNumber} / 15</b></span><div>{Array.from({ length: 15 }, (_, index) => <i key={index} className={index + 1 === gameNumber ? 'current' : index + 1 < gameNumber ? 'done' : ''} title={`Round ${index + 1}`} />)}</div></div>
       </section>
       <LiveRoomPanel live={live} />
-      <div className={`round-rules ${gameNumber === 15 ? 'no-protection' : ''}`}><strong>ROUND {gameNumber}</strong><span>Hero pick ở round này nghỉ {pickCooldownRounds(gameNumber)} round · Dùng lại từ R{pickAvailabilityRound(gameNumber)}</span><span>{gameNumber === 15 ? 'KHÔNG PROTECTION · Cả 5 slot đều có thể bị ban' : 'PROTECTION · Slot 3 được bảo vệ'}</span></div>
-      <fieldset className="matchup-panel" disabled={live.spectator}><div><div className="eyebrow">PAIR {currentPairIndex + 1} OF 5 / BEST OF THREE</div><strong>Enter the matchup</strong></div><label><span>BLUE SIDE</span><input value={currentMatchup.blue} onChange={(event) => setMatchups((current) => current.map((matchup, index) => index === currentPairIndex ? { ...matchup, blue: event.target.value } : matchup))} placeholder="Player name" /></label><b className="matchup-vs">VS</b><label><span>RED SIDE</span><input value={currentMatchup.red} onChange={(event) => setMatchups((current) => current.map((matchup, index) => index === currentPairIndex ? { ...matchup, red: event.target.value } : matchup))} placeholder="Player name" /></label><div className="first-pick-control"><span>FIRST PICK</span>      <button type="button" className={firstPickSide === 'blue' ? 'selected' : ''} onClick={() => !draft.picks.blue.some(Boolean) && !draft.picks.red.some(Boolean) && setFirstPickSide('blue')}>{currentMatchup.blue || 'BLUE SIDE'}</button><button type="button" className={firstPickSide === 'red' ? 'selected' : ''} onClick={() => !draft.picks.blue.some(Boolean) && !draft.picks.red.some(Boolean) && setFirstPickSide('red')}>{currentMatchup.red || 'RED SIDE'}</button></div><div className="match-score"><b>{currentScore.blue} - {currentScore.red}</b>      <button type="button" onClick={() => recordWin('blue')} disabled={Boolean(currentTurn) || Boolean(roundWinner) || currentScore.blue >= 2}>{currentMatchup.blue || 'BLUE SIDE'} WIN</button><button type="button" onClick={() => recordWin('red')} disabled={Boolean(currentTurn) || Boolean(roundWinner) || currentScore.red >= 2}>{currentMatchup.red || 'RED SIDE'} WIN</button></div>{roundWinner && <div className="next-first-pick"><span>{roundWinner === 'blue' ? 'RED' : 'BLUE'} SIDE CHOOSES FIRST PICK</span><button type="button" className={nextFirstPickSide === (roundWinner === 'blue' ? 'red' : 'blue') ? 'selected' : ''} onClick={() => setNextFirstPickSide(roundWinner === 'blue' ? 'red' : 'blue')}>PICK FIRST</button><button type="button" className={nextFirstPickSide === roundWinner ? 'selected' : ''} onClick={() => setNextFirstPickSide(roundWinner)}>PICK SECOND</button></div>}{matchupHistory.length > 0 && <div className="matchup-history">{matchupHistory.map(({ matchup, score }, index) => <MatchupResult key={`${matchup.blue}-${matchup.red}-${index}`} matchup={matchup} score={score} index={index} />)}</div>}</fieldset>
-      <section className="draft-card">
-        <div className="draft-head"><div><span className="live-kicker"><span className="live-dot" /> {currentTurn ? currentTurn.phase.toUpperCase() : 'DRAFT COMPLETE'}</span><strong>{currentTurn ? `${currentTurn.side === 'blue' ? 'Blue' : 'Red'} Side to ${currentTurn.phase === 'preban' ? 'pre-ban' : currentTurn.phase === 'pick' ? 'pick' : 'post-ban'}` : gameNumber >= 15 ? 'Tournament complete' : 'Round complete'}</strong></div><div className="draft-meta"><span>TURN <b>{currentTurn ? activeTurn + 1 : turns.length}</b> / {turns.length}</span><RoundTimer startedAt={startedAt} /><button type="button" className="reset-button" onClick={resetGame} disabled={live.spectator}>Reset</button>{gameNumber < 15 && <button type="button" className="reset-button" onClick={startNextGame} disabled={live.spectator || !roundWinner || (currentScore.blue < 2 && currentScore.red < 2 && !nextFirstPickSide)}>{currentScore.blue >= 2 || currentScore.red >= 2 ? 'Next pair' : 'Next round'}</button>}</div></div>
-        <div className="turn-track">{turns.map((turn, index) => <div key={`${turn.phase}-${turn.side}-${turn.index}`} className={`turn-step ${index < activeTurn ? 'done' : ''} ${index === activeTurn ? 'current' : ''}`}><span>{turn.phase === 'preban' ? 'B' : turn.phase === 'pick' ? 'P' : 'PB'}{turn.index + 1}</span><i /></div>)}</div>
+      <fieldset className="matchup-panel" id="matchup" disabled={live.spectator}>
+        <legend className="sr-only">Thông tin cặp đấu</legend>
+        <div className="matchup-meta"><span className="eyebrow">CẶP {currentPairIndex + 1} <span className="muted">/ 5</span></span><span className="best-of">BEST OF THREE</span>
+          <div className="first-pick-control"><span>ĐI TRƯỚC</span>{(['blue', 'red'] as const).map((side) => <button key={side} type="button" aria-pressed={firstPickSide === side} className={firstPickSide === side ? 'selected' : ''} disabled={draft.picks.blue.some(Boolean) || draft.picks.red.some(Boolean)} onClick={() => setFirstPickSide(side)}>{side === 'blue' ? 'Blue' : 'Red'}</button>)}</div>
+        </div>
+        <div className="matchup-main">
+          <label className="player-input blue"><span><i /> BLUE SIDE</span><input aria-label="Tên Blue Side" value={currentMatchup.blue} onChange={(event) => setMatchups((current) => current.map((matchup, index) => index === currentPairIndex ? { ...matchup, blue: event.target.value } : matchup))} placeholder="Player name" /></label>
+          <div className="match-score"><b>{currentScore.blue} <span>:</span> {currentScore.red}</b><small>TỈ SỐ CẶP ĐẤU</small></div>
+          <label className="player-input red"><span><i /> RED SIDE</span><input aria-label="Tên Red Side" value={currentMatchup.red} onChange={(event) => setMatchups((current) => current.map((matchup, index) => index === currentPairIndex ? { ...matchup, red: event.target.value } : matchup))} placeholder="Player name" /></label>
+        </div>
+        {!currentTurn && !roundWinner && <div className="round-result"><span>Draft đã hoàn tất. Đội nào thắng round này?</span><div className="winner-actions"><button type="button" onClick={() => recordWin('blue')}>{currentMatchup.blue || 'Blue Side'} thắng</button><button type="button" onClick={() => recordWin('red')}>{currentMatchup.red || 'Red Side'} thắng</button></div></div>}
+        {roundWinner && <div className="round-result"><strong className="winner-announcement">✓ {currentMatchup[roundWinner] || (roundWinner === 'blue' ? 'Blue Side' : 'Red Side')} thắng round {gameNumber}</strong>{!pairComplete && gameNumber < 15 && <div className="next-first-pick"><span>Đội thua chọn lượt round sau:</span><button type="button" aria-pressed={nextFirstPickSide === (roundWinner === 'blue' ? 'red' : 'blue')} className={nextFirstPickSide === (roundWinner === 'blue' ? 'red' : 'blue') ? 'selected' : ''} onClick={() => setNextFirstPickSide(roundWinner === 'blue' ? 'red' : 'blue')}>Đi trước</button><button type="button" aria-pressed={nextFirstPickSide === roundWinner} className={nextFirstPickSide === roundWinner ? 'selected' : ''} onClick={() => setNextFirstPickSide(roundWinner)}>Đi sau</button></div>}{tournamentComplete && <span>Giải đấu đã hoàn tất.</span>}</div>}
+        {matchupHistory.length > 0 && <div className="matchup-history">{matchupHistory.map(({ matchup, score }, index) => <MatchupResult key={`${matchup.blue}-${matchup.red}-${index}`} matchup={matchup} score={score} index={index} />)}</div>}
+      </fieldset>
+      <section className="draft-card" id="draft" aria-label="Bàn draft">
+        <div className={`draft-head ${currentTurn?.phase ?? 'complete'} ${currentTurn?.side ?? ''}`}>
+          <div className="turn-callout" role="status"><span className="phase-indicator">{currentTurn ? phaseName.toUpperCase() : 'HOÀN TẤT'}</span><div><strong>{currentTurn ? `${activePlayer} đang ${phaseName.toLowerCase()}` : tournamentComplete ? 'Giải đấu hoàn tất' : 'Sẵn sàng vào trận'}</strong><small>{live.spectator ? 'Bạn đang xem trực tiếp · Chỉ chủ phòng có thể thao tác' : currentTurn?.phase === 'postban' ? 'Chọn một hero của đối thủ để loại khỏi đội hình.' : currentTurn ? 'Chọn hero trong pool · Bấm vào slot để chỉnh sửa.' : roundWinner ? 'Kết quả đã được ghi nhận.' : 'Ghi nhận người thắng ở bảng tỉ số để tiếp tục.'}</small></div></div>
+          <div className="draft-meta"><span className="turn-count">LƯỢT <b>{Math.min(activeTurn + 1, turns.length)}</b> / {turns.length}</span><RoundTimer startedAt={startedAt} /><button type="button" className="reset-button" onClick={resetGame} disabled={live.spectator} title="Xóa lựa chọn và tỉ số của cặp hiện tại">↺ Reset</button>{!currentTurn && !roundWinner && !live.spectator && <a className="result-link" href="#matchup">Ghi kết quả ↑</a>}{!tournamentComplete && gameNumber < 15 && Boolean(currentTurn || roundWinner) && <button type="button" className="advance-button" onClick={startNextGame} disabled={live.spectator || !canAdvance} title={!roundWinner ? 'Ghi nhận người thắng sau khi draft hoàn tất' : !pairComplete && !nextFirstPickSide ? 'Đội thua cần chọn lượt đi trước hoặc đi sau' : ''}>{pairComplete ? 'Cặp tiếp theo' : 'Round tiếp theo'} <span>→</span></button>}</div>
+        </div>
+        <div className="turn-track" aria-label="Thứ tự ban và pick">{turns.map((turn, index) => <div key={`${turn.phase}-${turn.side}-${turn.index}`} aria-current={index === activeTurn ? 'step' : undefined} title={`${turn.side === 'blue' ? 'Blue' : 'Red'} · ${turn.phase} ${turn.index + 1}`} className={`turn-step ${turn.side} ${turn.phase} ${index < activeTurn ? 'done' : ''} ${index === activeTurn ? 'current' : ''}`}><span>{turn.phase === 'preban' ? 'B' : turn.phase === 'pick' ? 'P' : 'PB'}{turn.index + 1}</span><i /></div>)}</div>
+        <div className={`round-rules ${gameNumber === 15 ? 'no-protection' : ''}`}><span>◷ Cooldown: <b>{pickCooldownRounds(gameNumber)} round</b></span><span>{gameNumber === 15 ? '◇ Round 15: không protection' : '◇ Slot 3 được bảo vệ'}</span><details><summary>Luật round này</summary><p>Mỗi bên 2 preban và 5 pick. Hero pick ở round này nghỉ {pickCooldownRounds(gameNumber)} round, {pickAvailabilityRound(gameNumber) > 15 ? 'không mở lại trong giải.' : `được dùng lại từ round ${pickAvailabilityRound(gameNumber)}.`} {gameNumber === 15 ? 'Cả 5 slot đều có thể bị postban.' : 'Slot pick thứ 3 không thể bị postban.'}</p></details></div>
         <BanStrip draft={draft} banHistory={banHistory} activeTurn={currentTurn} onSlot={selectSlot} firstPickSide={firstPickSide} />
-        <div className="arena-body">
+        <div className="mobile-view-tabs" role="group" aria-label="Hiển thị bàn draft"><button type="button" aria-pressed={mobileView === 'pool'} onClick={() => setMobileView('pool')}>Hero pool</button><button type="button" aria-pressed={mobileView === 'teams'} onClick={() => setMobileView('teams')}>Đội hình <span>{draft.picks.blue.filter(Boolean).length + draft.picks.red.filter(Boolean).length}/10</span></button></div>
+        <div className={`arena-body view-${mobileView}`}>
           <DraftTeam name={currentMatchup.blue || 'BLUE SIDE'} accent="blue" slots={draft} side="blue" activeTurnIndexes={activeTurnIndexes} onSlot={selectSlot} firstPickSide={firstPickSide} gameNumber={gameNumber} />
-          <section className="pool-section">
-            <div className="pool-head"><div><div className="eyebrow">AVAILABLE ROSTER / {heroes.length} HEROES</div><h2>{currentTurn?.phase === 'postban' ? 'Choose a threat to remove' : 'Choose your heroes'}</h2></div><span className="pool-count">{filteredHeroes.length} / {heroes.length} heroes</span></div>
-            <div className="controls"><label className="search-box"><span>⌕</span><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search hero..." /></label><div className="filter-groups"><FilterGroup label="Element"><div className="filter-options">{elements.map((item) => <button type="button" key={item} className={`filter-option ${element === item ? 'active' : ''}`} aria-label={item === 'All' ? 'All elements' : item} title={item === 'All' ? 'All elements' : item} onClick={() => setElement((current) => current === item ? 'All' : item)}>{item === 'All' ? 'All' : <Icon src={elementIcons[item]} label={item} />}</button>)}</div></FilterGroup><FilterGroup label="Class"><div className="filter-options">{roles.map((item) => <button type="button" key={item} className={`filter-option ${role === item ? 'active' : ''}`} aria-label={item === 'All' ? 'All classes' : item} title={item === 'All' ? 'All classes' : item} onClick={() => setRole((current) => current === item ? 'All' : item)}>{item === 'All' ? 'All' : <Icon src={roleIcons[item]} label={item} />}</button>)}</div></FilterGroup></div></div>
+          <section className="pool-section" aria-label="Hero pool">
+            <div className="pool-head"><div><div className="eyebrow">XÂY DỰNG ĐỘI HÌNH</div><h2>Hero pool <span>{heroes.length}</span></h2></div><span className="pool-count"><b>{availableCount}</b> có thể chọn</span></div>
+            <div className="controls"><div className="search-row"><label className="search-box"><span aria-hidden="true">⌕</span><input ref={searchInput} aria-label="Tìm hero" value={query} onChange={(event) => setQuery(event.target.value)} onKeyDown={(event) => { if (event.key === 'Escape') setQuery('') }} placeholder="Tìm hero..." />{query ? <button type="button" onClick={() => { setQuery(''); searchInput.current?.focus() }} aria-label="Xóa tìm kiếm">×</button> : <kbd>/</kbd>}</label><label className={`availability-toggle ${availableOnly ? 'active' : ''}`}><input type="checkbox" checked={availableOnly} onChange={(event) => setAvailableOnly(event.target.checked)} /><span>Có thể chọn</span></label></div>
+              <div className="filter-groups"><FilterGroup label="Nguyên tố"><div className="filter-options">{elements.map((item) => <button type="button" key={item} aria-pressed={element === item} className={`filter-option ${element === item ? 'active' : ''}`} aria-label={item === 'All' ? 'All elements' : item} title={item === 'All' ? 'Tất cả nguyên tố' : item} onClick={() => setElement((current) => current === item ? 'All' : item)}>{item === 'All' ? 'Tất cả' : <Icon src={elementIcons[item]} label={item} />}</button>)}</div></FilterGroup><FilterGroup label="Class"><div className="filter-options">{roles.map((item) => <button type="button" key={item} aria-pressed={role === item} className={`filter-option ${role === item ? 'active' : ''}`} aria-label={item === 'All' ? 'All classes' : item} title={item === 'All' ? 'Tất cả class' : item} onClick={() => setRole((current) => current === item ? 'All' : item)}>{item === 'All' ? 'Tất cả' : <Icon src={roleIcons[item]} label={item} />}</button>)}</div></FilterGroup></div>
+            </div>
+            <div className="pool-toolbar"><span aria-live="polite">Hiển thị <b>{filteredHeroes.length}</b> hero{rosterStatus === 'loading' ? ' · Đang tải roster…' : ''}</span>{filtersActive ? <button type="button" onClick={clearFilters}>Xóa bộ lọc ×</button> : <div className="pool-legend"><span className="legend-pick">● Pick</span><span className="legend-ban">● Ban</span><span className="legend-cd">● CD</span></div>}</div>
+            {rosterStatus === 'fallback' && <div className="roster-notice" role="status">Chưa tải được roster đầy đủ.<button type="button" onClick={() => { setRosterStatus('loading'); setRosterAttempt((value) => value + 1) }}>Thử lại</button></div>}
             <div className="hero-grid">{filteredHeroes.map((hero) => <HeroCard key={hero.name} hero={hero} currentTurn={currentTurn} draft={draft} unavailableNames={unavailableNames} onChoose={chooseHero} gameNumber={gameNumber} cooldown={cooldownByName.get(hero.name)} />)}</div>
+            {filteredHeroes.length === 0 && <div className="empty-roster"><span aria-hidden="true">⌕</span><h3>{currentTurn ? 'Không tìm thấy hero phù hợp' : 'Draft đã hoàn tất'}</h3><p>{currentTurn ? 'Thử tên khác hoặc bỏ bớt bộ lọc.' : 'Ghi nhận người thắng ở bảng tỉ số để tiếp tục.'}</p><button type="button" onClick={clearFilters}>{currentTurn ? 'Xóa tất cả bộ lọc' : 'Xem tất cả hero'}</button></div>}
           </section>
           <DraftTeam name={currentMatchup.red || 'RED SIDE'} accent="red" slots={draft} side="red" activeTurnIndexes={activeTurnIndexes} onSlot={selectSlot} firstPickSide={firstPickSide} gameNumber={gameNumber} />
         </div>
       </section>
-      {visibleRoundSummaries.length > 0 && <div className="previous-round-history">{visibleRoundSummaries.map((summary) => <PreviousRoundSummary key={`${summary.round}-${summary.matchup.blue}-${summary.matchup.red}`} summary={summary} />)}</div>}
-      <footer><span>EPIC SEVEN / 5 PAIRS / BO3 / 5v5</span><span><b className="footer-dot" /> {persistentBans.length} LOCKED HEROES</span></footer>
+      <section className="history-section" id="history"><div className="section-heading"><div><div className="eyebrow">NHÌN LẠI TỪNG LỰA CHỌN</div><h2>Lịch sử round <span>{visibleRoundSummaries.length}</span></h2></div><a href="#draft">Về bàn draft ↑</a></div>{visibleRoundSummaries.length > 0 ? <div className="previous-round-history">{visibleRoundSummaries.map((summary, index) => <PreviousRoundSummary key={`${summary.round}-${summary.matchup.blue}-${summary.matchup.red}`} summary={summary} initialExpanded={index === visibleRoundSummaries.length - 1} />)}</div> : <div className="history-empty"><span>◷</span><p>Lịch sử sẽ xuất hiện sau khi bạn ghi nhận kết quả round đầu tiên.</p></div>}</section>
+      <footer><span>KWB ARENA <i>/</i> EPIC SEVEN LUNATIC</span><span>5 CẶP ĐẤU <i>·</i> BEST OF THREE</span></footer>
     </main></SpectatorContext>
   )
+}
+
+function isAvailableHero(hero: Hero, turn: Turn | undefined, draft: DraftState, unavailableNames: Set<string>, round: number) {
+  return Boolean(turn && (turn.phase === 'postban' ? canPostBanHero(draft, turn.side, hero.name, round) : !unavailableNames.has(hero.name)))
 }
 
 function MatchupResult({ matchup, score, index }: { matchup: Matchup; score: MatchScore; index: number }) {
@@ -294,10 +347,11 @@ function MatchupResult({ matchup, score, index }: { matchup: Matchup; score: Mat
   return <span className="matchup-result">PAIR {index + 1}: {score.blue > score.red ? <strong className="pair-winner">{blueName}</strong> : blueName} vs {score.red > score.blue ? <strong className="pair-winner">{redName}</strong> : redName} / {score.blue} - {score.red}</span>
 }
 
-function PreviousRoundSummary({ summary }: { summary: RoundSummary }) {
+function PreviousRoundSummary({ summary, initialExpanded }: { summary: RoundSummary; initialExpanded: boolean }) {
+  const [expanded, setExpanded] = useState(initialExpanded)
   const banHalf = Math.ceil(summary.preBans.length / 2)
-  return <section className="previous-round-picks" data-round={summary.round}>
-    <div className="previous-round-heading"><div><div className="eyebrow">ROUND {summary.round}</div><strong>{summary.matchup.blue || 'Blue'} vs {summary.matchup.red || 'Red'}</strong></div><span className="previous-round-round">{summary.round === 15 ? 'KHÔNG PROTECTION' : 'SLOT 3 PROTECTED'}</span></div>
+  return <details className="previous-round-picks" data-round={summary.round} open={expanded} onToggle={(event) => setExpanded(event.currentTarget.open)}>
+    <summary className="previous-round-heading"><div><div className="eyebrow">ROUND {summary.round}</div><strong>{summary.matchup.blue || 'Blue'} vs {summary.matchup.red || 'Red'}</strong></div><span className="previous-round-round">{summary.round === 15 ? 'KHÔNG PROTECTION' : 'SLOT 3 PROTECTED'}</span></summary>
     <div className="history-teams">{(['blue', 'red'] as const).map((side) => {
       const picks = summary.picks.filter((pick) => pick.side === side)
       const preBans = side === 'blue' ? summary.preBans.slice(0, banHalf) : summary.preBans.slice(banHalf)
@@ -308,7 +362,7 @@ function PreviousRoundSummary({ summary }: { summary: RoundSummary }) {
         <div className="history-group history-prebans"><h4>PREBAN <span>Hero cấm trước</span></h4><div className="history-heroes">{preBans.map((hero) => <HistoryHero key={hero.name} hero={hero} banned />)}</div></div>
       </div>
     })}</div>
-  </section>
+  </details>
 }
 
 function HistoryHero({ hero, banned = false, protectedSlot = false }: { hero: Hero; banned?: boolean; protectedSlot?: boolean }) {
@@ -328,24 +382,30 @@ function HeroCard({ hero, currentTurn, draft, unavailableNames, onChoose, gameNu
   const postBanHero = draft.postBan.blue?.name === hero.name || draft.postBan.red?.name === hero.name
   const disabled = currentTurn?.phase === 'postban' ? (!postBanHero && (!postBanTarget || protectedHero)) : bannedHero || pickedHero ? false : unavailableNames.has(hero.name)
   const selectableHero = currentTurn?.phase === 'postban' ? Boolean(postBanTarget && !protectedHero) : !disabled && !bannedHero && !pickedHero && !postBanHero
-  return <button type="button" disabled={spectator || !currentTurn || disabled} title={cooldown ? `${hero.name} · Đã dùng round ${cooldown.usedRound} · Dùng lại round ${cooldown.availableRound}` : hero.name} className={`hero-tile ${cooldown ? 'cooling-down' : ''} ${selectableHero ? 'pickable' : ''} ${bannedHero ? 'banned' : ''} ${disabled && currentTurn?.phase !== 'postban' ? 'chosen' : ''} ${pickedHero || postBanHero ? 'selected' : ''} ${protectedHero ? 'protected' : ''}`} onClick={() => onChoose(hero)}><HeroPortrait hero={hero} /><span className="hero-info"><b>{hero.name}</b><small>{roleIcons[hero.role] && <Icon src={roleIcons[hero.role]} label={hero.role} />} {elementIcons[hero.element] && <Icon src={elementIcons[hero.element]} label={hero.element} />}</small>{cooldown && <span className="hero-cooldown-note">Đã dùng R{cooldown.usedRound}<br />Dùng lại R{cooldown.availableRound}</span>}</span>{protectedHero ? <em>PROTECTED</em> : cooldown ? <em>CD</em> : disabled && currentTurn?.phase !== 'postban' && <em>✓</em>}</button>
+  return <button type="button" disabled={spectator || !currentTurn || disabled} title={cooldown ? `${hero.name} · Đã dùng round ${cooldown.usedRound} · Dùng lại round ${cooldown.availableRound}` : hero.name} className={`hero-tile ${cooldown ? 'cooling-down' : ''} ${selectableHero ? 'pickable' : ''} ${bannedHero ? 'banned' : ''} ${postBanHero ? 'postbanned' : ''} ${disabled && currentTurn?.phase !== 'postban' ? 'chosen' : ''} ${pickedHero || postBanHero ? 'selected' : ''} ${protectedHero ? 'protected' : ''}`} onClick={() => onChoose(hero)}><HeroPortrait hero={hero} /><span className="hero-info"><b>{hero.name}</b><small>{roleIcons[hero.role] && <Icon src={roleIcons[hero.role]} label={hero.role} />} {elementIcons[hero.element] && <Icon src={elementIcons[hero.element]} label={hero.element} />}</small>{cooldown && <span className="hero-cooldown-note">Đã dùng R{cooldown.usedRound}<br />Dùng lại R{cooldown.availableRound}</span>}</span>{protectedHero ? <em>◇ Bảo vệ</em> : cooldown ? <em>CD</em> : bannedHero || postBanHero || (unavailableNames.has(hero.name) && !pickedHero) ? <em>Ban</em> : pickedHero ? <em>Pick</em> : null}</button>
 }
 
 function BanStrip({ draft, banHistory, activeTurn, onSlot, firstPickSide }: { draft: DraftState; banHistory: Hero[]; activeTurn?: Turn; onSlot: (turnIndex: number) => void; firstPickSide: Side }) {
-  const bans = (['blue', 'red'] as Side[]).flatMap((side) => draft.preBan[side].map((hero, index) => ({ side, hero, index })))
   const turns = createTurns(draft.preBan.blue.length, firstPickSide)
-  return <div className="ban-strip"><div className="ban-strip-title"><span>PRE-BANS</span><small>{banHistory.length + bans.length} SLOTS / CENTRAL LOCKOUT</small></div><div className="ban-slots">{banHistory.map((hero, index) => <button type="button" className="draft-slot ban filled locked-ban" key={`history-ban-${index}`} disabled><HeroPortrait hero={hero} variant="s" /><b>{hero.name}</b></button>)}{bans.map(({ side, hero, index }) => { const turnIndex = turns.findIndex((turn) => turn.phase === 'preban' && turn.side === side && turn.index === index); return <Slot key={`${side}-${index}`} type="ban" hero={hero} active={activeTurn?.phase === 'preban' && activeTurn.side === side && activeTurn.index === index} onSlot={() => onSlot(turnIndex)} /> })}</div></div>
+  return <div className="ban-strip"><div className="ban-strip-title"><span>PREBAN</span><small>2 hero mỗi bên</small>{banHistory.length > 0 && <details className="ban-history"><summary>{banHistory.length} preban trước <span>⌄</span></summary><div>{banHistory.map((hero, index) => <div className="past-ban" key={`${hero.name}-${index}`}><HeroPortrait hero={hero} /><span>{hero.name}</span></div>)}</div></details>}</div>
+    <div className="ban-sides">{(['blue', 'red'] as const).map((side) => <div className={`ban-side ${side}`} key={side}><span>{side === 'blue' ? 'BLUE' : 'RED'}</span><div className="ban-slots">{draft.preBan[side].map((hero, index) => { const turnIndex = turns.findIndex((turn) => turn.phase === 'preban' && turn.side === side && turn.index === index); return <Slot key={`${side}-${index}`} type="ban" hero={hero} slotNumber={index + 1} active={activeTurn?.phase === 'preban' && activeTurn.side === side && activeTurn.index === index} onSlot={() => onSlot(turnIndex)} /> })}</div></div>)}</div>
+  </div>
 }
 
 function DraftTeam({ name, accent, slots, side, activeTurnIndexes, onSlot, firstPickSide, gameNumber }: { name: string; accent: Side; slots: DraftState; side: Side; activeTurnIndexes: number[]; onSlot: (turnIndex: number, hero?: Hero) => void; firstPickSide: Side; gameNumber: number }) {
   const turns = createTurns(slots.preBan[side].length, firstPickSide)
   const findTurn = (phase: Phase, index: number) => turns.findIndex((turn) => turn.phase === phase && turn.side === side && turn.index === index)
-  return <div className={`team-panel ${accent}`}><div className="team-title"><span className="team-badge">{accent === 'blue' ? '◆' : '◇'}</span><div><b>{name}</b><small>{firstPickSide === accent ? 'FIRST PICK' : 'SECOND PICK'}</small></div><strong>{accent === 'blue' ? '1,482' : '1,507'} <small>MMR</small></strong></div><div className="slot-group picks"><label>PICKS <span>5 slots / {gameNumber === 15 ? 'NO PROTECTION' : 'SLOT 3 PROTECTED'}</span></label><div className="slots picks-five">{slots.picks[side].map((hero, index) => { const turnIndex = findTurn('pick', index); return <Slot key={`pick-${index}`} type="pick" hero={hero} protectedSlot={isProtectedPick(gameNumber, index)} active={activeTurnIndexes.includes(turnIndex)} onSlot={() => onSlot(turnIndex, hero ?? undefined)} /> })}</div></div><div className="postban-line"><span>POST-BAN</span><Slot type="postban" hero={slots.postBan[side]} active={activeTurnIndexes.includes(findTurn('postban', 0))} onSlot={() => onSlot(findTurn('postban', 0))} /></div></div>
+  const removedHero = slots.postBan[side === 'blue' ? 'red' : 'blue']
+  const active = activeTurnIndexes.some((index) => turns[index]?.side === side)
+  return <div className={`team-panel ${accent} ${active ? 'active-team' : ''}`}><div className="team-title"><span className="team-badge">{accent === 'blue' ? '◆' : '◇'}</span><div><small>{accent.toUpperCase()} SIDE · {firstPickSide === accent ? 'ĐI TRƯỚC' : 'ĐI SAU'}</small><b>{name}</b></div><span className="team-count">{slots.picks[side].filter(Boolean).length}<small>/5</small></span></div><div className="slot-group picks"><div className="slots picks-five">{slots.picks[side].map((hero, index) => { const turnIndex = findTurn('pick', index); return <Slot key={`pick-${index}`} type="pick" hero={hero} banned={Boolean(hero && removedHero?.name === hero.name)} slotNumber={index + 1} protectedSlot={isProtectedPick(gameNumber, index)} active={activeTurnIndexes.includes(turnIndex)} onSlot={() => onSlot(turnIndex, hero ?? undefined)} /> })}</div></div><div className="postban-line"><span>POSTBAN</span><Slot type="postban" hero={slots.postBan[side]} active={activeTurnIndexes.includes(findTurn('postban', 0))} onSlot={() => onSlot(findTurn('postban', 0))} /></div></div>
 }
 
-function Slot({ type, hero, active, protectedSlot, onSlot }: { type: 'ban' | 'pick' | 'postban'; hero: Hero | null; active: boolean; protectedSlot?: boolean; onSlot: () => void }) {
+function Slot({ type, hero, active, protectedSlot, onSlot, slotNumber, banned = false }: { type: 'ban' | 'pick' | 'postban'; hero: Hero | null; active: boolean; protectedSlot?: boolean; onSlot: () => void; slotNumber?: number; banned?: boolean }) {
   const spectator = useContext(SpectatorContext)
-  return <button type="button" disabled={spectator} aria-label={`${type}: ${hero?.name ?? 'Empty slot'}`} className={`draft-slot ${type} ${active ? 'active' : ''} ${hero ? 'filled' : ''} ${protectedSlot ? 'protection' : ''}`} onClick={onSlot}>{hero ? <><HeroPortrait hero={hero} variant={type === 'ban' ? 's' : 'l'} />{protectedSlot && <Icon src="_cm_safeguard_glow.png" label="Protected slot" />}<b>{hero.name}</b></> : <><strong>{protectedSlot ? <Icon src="_cm_safeguard_glow.png" label="Protected slot" /> : type === 'ban' || type === 'postban' ? '×' : '+'}</strong><small>{protectedSlot ? 'SAFE' : type === 'postban' ? 'POST-BAN' : type.toUpperCase()}</small></>}</button>
+  return <button type="button" disabled={spectator} aria-label={`${type}: ${hero?.name ?? 'Empty slot'}${banned ? ' · Bị ban' : ''}`} title={hero ? `${hero.name}${banned ? ' · Bị postban' : protectedSlot ? ' · Được bảo vệ' : ' · Bấm để chỉnh sửa'}` : undefined} className={`draft-slot ${type} ${active ? 'active' : ''} ${hero ? 'filled' : ''} ${protectedSlot ? 'protection' : ''} ${banned ? 'banned-slot' : ''}`} onClick={onSlot}>
+    {slotNumber && <span className="slot-index">{String(slotNumber).padStart(2, '0')}</span>}
+    {hero ? <><HeroPortrait hero={hero} variant={type === 'pick' ? 'l' : 's'} /><span className="slot-copy"><b>{hero.name}</b>{type === 'pick' && <span className="slot-meta"><Icon src={elementIcons[hero.element]} label={hero.element} /><Icon src={roleIcons[hero.role]} label={hero.role} /></span>}</span>{protectedSlot && <Icon src="_cm_safeguard_glow.png" label="Protected slot" />}{banned && <span className="ban-stamp">BANNED</span>}</> : <><strong>{protectedSlot ? <Icon src="_cm_safeguard_glow.png" label="Protected slot" /> : type === 'ban' || type === 'postban' ? '×' : '+'}</strong><small>{active ? 'ĐANG CHỌN' : protectedSlot ? 'PROTECTION' : type === 'postban' ? 'Chọn hero đối thủ' : type === 'ban' ? 'Chưa preban' : 'Chưa chọn hero'}</small></>}
+  </button>
 }
 
 function Icon({ src, label, className = '' }: { src: string; label: string; className?: string }) {
@@ -367,7 +427,7 @@ function HeroPortrait({ hero, variant = 's' }: { hero: Hero; variant?: 's' | 'l'
     event.currentTarget.style.display = 'none'
     event.currentTarget.parentElement?.classList.add('fallback')
   }
-  return <span className={`hero-portrait ${hero.tone} ${imagePath ? '' : 'fallback'}`}>{imagePath && <img src={imagePath} alt="" onError={handleImageError} />}<b>{hero.short}</b></span>
+  return <span className={`hero-portrait ${hero.tone} ${imagePath ? '' : 'fallback'}`}>{imagePath && <img src={imagePath} alt="" loading={variant === 'l' ? 'eager' : 'lazy'} decoding="async" onError={handleImageError} />}<b>{hero.short}</b></span>
 }
 
 export default App

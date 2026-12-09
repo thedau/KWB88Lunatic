@@ -1,5 +1,12 @@
-:root { --display: 'Segoe UI', Arial, sans-serif; --mono: 'Cascadia Code', Consolas, monospace; font-family: var(--display); font-size: 16px; line-height: 1.5; color: #c2cad6; background: #0d1016; font-synthesis: none; text-rendering: optimizeLegibility; -webkit-font-smoothing: antialiased; }
+:root { --display: 'Segoe UI', Arial, sans-serif; --mono: 'Cascadia Code', Consolas, monospace; --bg: #0b1119; --panel: #111b27; --line: #263447; --text: #e8eef6; --muted: #9aadc1; --accent: #6ee7c2; --blue: #77b7ff; --red: #ff8793; font-family: var(--display); font-size: 16px; line-height: 1.5; color: var(--text); background: var(--bg); font-synthesis: none; text-rendering: optimizeLegibility; -webkit-font-smoothing: antialiased; }
 * { box-sizing: border-box; }
-body { margin: 0; min-width: 320px; min-height: 100vh; background: radial-gradient(circle at 73% -20%, #242b36 0, #11151d 35%, #0d1016 72%); }
+html { scroll-behavior: smooth; scroll-padding-top: 120px; }
+body { margin: 0; min-width: 320px; min-height: 100vh; background: radial-gradient(ellipse at 15% 0%, #15332f55, transparent 42%), var(--bg); }
 button, input { font: inherit; }
-button:focus-visible, input:focus-visible { outline: 2px solid #d84f43; outline-offset: 2px; }
+button, a, input, summary { -webkit-tap-highlight-color: transparent; }
+button { cursor: pointer; touch-action: manipulation; }
+button:disabled { cursor: not-allowed; }
+a { color: inherit; }
+button:focus-visible, input:focus-visible, a:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; }
+::selection { background: #6ee7c233; color: #fff; }
+@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } *, *::before, *::after { animation: none !important; transition: none !important; } }

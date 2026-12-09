@@ -38,3 +38,12 @@ Live dùng WebRTC qua [PeerJS](https://peerjs.com/client/getting-started) và m�
 - Preban dùng nền, viền và highlight đỏ; tên hero luôn hiển thị.
 - Chữ lớn hơn, độ tương phản cao hơn, tên hero xuống dòng trên màn hình nhỏ.
 - Đồng hồ hiển thị thời gian thực từ lúc bắt đầu round, reset khi chuyển round.
+
+## Thao tác nhanh
+
+- Hai đội hình dùng banner hero xanh/đỏ đối xứng với icon hệ/class. Hero bị postban được đóng dấu BANNED ngay trên đội hình.
+- Thanh lượt hiện tại cố định khi cuộn; sau khi draft xong, bấm **Ghi kết quả** để quay về bảng tỉ số.
+- Bấm `/` để tìm hero, `Esc` để xóa tìm kiếm; kết hợp bộ lọc nguyên tố/class và **Có thể chọn** để chỉ xem hero hợp lệ ở lượt hiện tại.
+- Trên điện thoại, chuyển giữa **Hero pool** và **Đội hình** bằng hai tab ngay trên bàn draft.
+- Có thể thu gọn từng round trong lịch sử và xem preban tích lũy khi cần. Thông tin CD vẫn chỉ nằm ở hero pool.
+- Nếu roster không tải được, trang báo rõ đang dùng danh sách dự phòng và có nút **Thử lại**.
