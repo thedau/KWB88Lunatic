@@ -289,7 +289,7 @@ function App() {
         <span className="lunatic-badge">LUNATIC</span>
       </header>
       <section className="workspace-head">
-        <div><div className="eyebrow">THE DRAFT IS YOURS</div><h1>Mỗi lựa chọn.<br className="mobile-break" /> Một <span>chiến thuật.</span></h1><p>5 cặp đấu · Best of three · Một hành trình Lunatic.</p></div>
+        <h1>Bàn draft Lunatic</h1>
         <div className="tournament-progress" aria-label="Tiến trình giải"><span>TIẾN TRÌNH GIẢI <b>ROUND {gameNumber} / 15</b></span><div>{Array.from({ length: 15 }, (_, index) => <i key={index} className={index + 1 === gameNumber ? 'current' : index + 1 < gameNumber ? 'done' : ''} title={`Round ${index + 1}`} />)}</div></div>
       </section>
       <LiveRoomPanel live={live} />
@@ -319,7 +319,7 @@ function App() {
         <div className={`arena-body view-${mobileView}`}>
           <DraftTeam name={currentMatchup.blue || 'BLUE SIDE'} accent="blue" slots={draft} side="blue" activeTurnIndexes={activeTurnIndexes} onSlot={selectSlot} firstPickSide={firstPickSide} gameNumber={gameNumber} />
           <section className="pool-section" aria-label="Hero pool">
-            <div className="pool-head"><div><div className="eyebrow">XÂY DỰNG ĐỘI HÌNH</div><h2>Hero pool <span>{heroes.length}</span></h2></div><span className="pool-count"><b>{availableCount}</b> có thể chọn</span></div>
+            <div className="pool-head"><div><h2>Hero pool <span>{heroes.length}</span></h2></div><span className="pool-count"><b>{availableCount}</b> có thể chọn</span></div>
             <div className="controls"><div className="search-row"><label className="search-box"><span aria-hidden="true">⌕</span><input ref={searchInput} aria-label="Tìm hero" value={query} onChange={(event) => setQuery(event.target.value)} onKeyDown={(event) => { if (event.key === 'Escape') setQuery('') }} placeholder="Tìm hero..." />{query ? <button type="button" onClick={() => { setQuery(''); searchInput.current?.focus() }} aria-label="Xóa tìm kiếm">×</button> : <kbd>/</kbd>}</label><label className={`availability-toggle ${availableOnly ? 'active' : ''}`}><input type="checkbox" checked={availableOnly} onChange={(event) => setAvailableOnly(event.target.checked)} /><span>Có thể chọn</span></label></div>
               <div className="filter-groups"><FilterGroup label="Nguyên tố"><div className="filter-options">{elements.map((item) => <button type="button" key={item} aria-pressed={element === item} className={`filter-option ${element === item ? 'active' : ''}`} aria-label={item === 'All' ? 'All elements' : item} title={item === 'All' ? 'Tất cả nguyên tố' : item} onClick={() => setElement((current) => current === item ? 'All' : item)}>{item === 'All' ? 'Tất cả' : <Icon src={elementIcons[item]} label={item} />}</button>)}</div></FilterGroup><FilterGroup label="Class"><div className="filter-options">{roles.map((item) => <button type="button" key={item} aria-pressed={role === item} className={`filter-option ${role === item ? 'active' : ''}`} aria-label={item === 'All' ? 'All classes' : item} title={item === 'All' ? 'Tất cả class' : item} onClick={() => setRole((current) => current === item ? 'All' : item)}>{item === 'All' ? 'Tất cả' : <Icon src={roleIcons[item]} label={item} />}</button>)}</div></FilterGroup></div>
             </div>
@@ -331,7 +331,7 @@ function App() {
           <DraftTeam name={currentMatchup.red || 'RED SIDE'} accent="red" slots={draft} side="red" activeTurnIndexes={activeTurnIndexes} onSlot={selectSlot} firstPickSide={firstPickSide} gameNumber={gameNumber} />
         </div>
       </section>
-      <section className="history-section" id="history"><div className="section-heading"><div><div className="eyebrow">NHÌN LẠI TỪNG LỰA CHỌN</div><h2>Lịch sử round <span>{visibleRoundSummaries.length}</span></h2></div><a href="#draft">Về bàn draft ↑</a></div>{visibleRoundSummaries.length > 0 ? <div className="previous-round-history">{visibleRoundSummaries.map((summary, index) => <PreviousRoundSummary key={`${summary.round}-${summary.matchup.blue}-${summary.matchup.red}`} summary={summary} initialExpanded={index === visibleRoundSummaries.length - 1} />)}</div> : <div className="history-empty"><span>◷</span><p>Lịch sử sẽ xuất hiện sau khi bạn ghi nhận kết quả round đầu tiên.</p></div>}</section>
+      <section className="history-section" id="history"><div className="section-heading"><div><h2>Lịch sử round <span>{visibleRoundSummaries.length}</span></h2></div><a href="#draft">Về bàn draft ↑</a></div>{visibleRoundSummaries.length > 0 ? <div className="previous-round-history">{visibleRoundSummaries.map((summary, index) => <PreviousRoundSummary key={`${summary.round}-${summary.matchup.blue}-${summary.matchup.red}`} summary={summary} initialExpanded={index === visibleRoundSummaries.length - 1} />)}</div> : <div className="history-empty"><span>◷</span><p>Lịch sử sẽ xuất hiện sau khi bạn ghi nhận kết quả round đầu tiên.</p></div>}</section>
       <footer><span>KWB ARENA <i>/</i> EPIC SEVEN LUNATIC</span><span>5 CẶP ĐẤU <i>·</i> BEST OF THREE</span></footer>
     </main></SpectatorContext>
   )
